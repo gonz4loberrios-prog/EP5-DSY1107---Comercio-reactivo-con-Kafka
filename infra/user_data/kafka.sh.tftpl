@@ -1,0 +1,50 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log /dev/console) 2>&1
+
+dnf install -y docker
+systemctl enable --now docker
+systemctl enable --now amazon-ssm-agent || true
+
+IMDS_TOKEN="$(curl -s -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' http://169.254.169.254/latest/api/token)"
+MY_IP="$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/local-ipv4)"
+
+mkdir -p /var/lib/kafka-data /var/lib/zk-data /var/lib/zk-log
+chown -R 1000:1000 /var/lib/kafka-data /var/lib/zk-data /var/lib/zk-log
+
+%{ if run_zk ~}
+docker run -d --name zookeeper --restart unless-stopped --network host \
+  -e ZOOKEEPER_CLIENT_PORT=2181 -e ZOOKEEPER_TICK_TIME=2000 \
+  -e KAFKA_HEAP_OPTS="-Xms128m -Xmx256m" \
+  -v /var/lib/zk-data:/var/lib/zookeeper/data -v /var/lib/zk-log:/var/lib/zookeeper/log \
+  confluentinc/cp-zookeeper:7.6.1
+ZK_CONNECT="$MY_IP:2181"
+%{ else ~}
+ZK_CONNECT="${zk_host}:2181"
+%{ endif ~}
+
+# RF=2 en todos los topics internos (offsets y transacciones) porque hay solo 2 brokers.
+# min.insync.replicas=1: con un broker caído se sigue escribiendo (disponibilidad > durabilidad; límite declarado).
+docker run -d --name kafka --restart unless-stopped --network host \
+  -e KAFKA_BROKER_ID=${broker_id} \
+  -e KAFKA_ZOOKEEPER_CONNECT="$ZK_CONNECT" \
+  -e KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092 \
+  -e KAFKA_ADVERTISED_LISTENERS="PLAINTEXT://$MY_IP:9092" \
+  -e KAFKA_DEFAULT_REPLICATION_FACTOR=2 \
+  -e KAFKA_MIN_INSYNC_REPLICAS=1 \
+  -e KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=2 \
+  -e KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=2 \
+  -e KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1 \
+  -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=false \
+  -e KAFKA_UNCLEAN_LEADER_ELECTION_ENABLE=false \
+  -e KAFKA_HEAP_OPTS="-Xms512m -Xmx512m" \
+  -v /var/lib/kafka-data:/var/lib/kafka/data \
+  confluentinc/cp-kafka:7.6.1
+
+%{ if run_zk ~}
+# Kafka UI privado (sin puerto en el SG). Acceso: SSM port forwarding al puerto 8080 de esta EC2.
+docker run -d --name kafka-ui --restart unless-stopped -p 8080:8080 \
+  -e KAFKA_CLUSTERS_0_NAME=examen \
+  -e KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS="$MY_IP:9092" \
+  provectuslabs/kafka-ui:v0.7.2
+%{ endif ~}

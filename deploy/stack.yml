@@ -1,0 +1,140 @@
+# docker stack deploy --with-registry-auth -c deploy/stack.yml examen
+# Variables (las exporta scripts/desplegar-stack.sh desde SSM Parameter Store):
+#   REGISTRY TAG KAFKA_1 KAFKA_2 DB_HOST DB_USER ENTRA_TENANT_ID ENTRA_SPA_CLIENT_ID ENTRA_API_AUDIENCE ENTRA_API_SCOPE API_BASE_URL
+version: "3.8"
+
+x-java: &java
+  networks: [examen-backend]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-deploy-java: &deploy-java
+  replicas: 1
+  placement:
+    constraints: ["node.role == worker"]
+  resources:
+    limits: { memory: 512M }
+    reservations: { memory: 256M }
+  restart_policy: { condition: on-failure, delay: 5s }
+  update_config: { order: start-first, failure_action: rollback }
+  rollback_config: { order: stop-first }
+
+services:
+  frontend:
+    image: ${REGISTRY}/examen/frontend:${TAG}
+    environment:
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID}
+      ENTRA_SPA_CLIENT_ID: ${ENTRA_SPA_CLIENT_ID}
+      ENTRA_API_SCOPE: ${ENTRA_API_SCOPE}
+      API_BASE_URL: ${API_BASE_URL}
+      AUTH_ENABLED: "true"
+      TIENDA_ID: T-01
+    ports:
+      - { target: 80, published: 8080, protocol: tcp, mode: ingress }   # ALB público -> :8080
+    networks: [examen-publica]
+    deploy:
+      replicas: 1
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 64M } }
+      update_config: { order: start-first }
+
+  bff:
+    <<: *java
+    image: ${REGISTRY}/examen/bff:${TAG}
+    environment:
+      CRUD_URL: http://crud:8080
+      JWT_HABILITADO: "true"
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID}
+      ENTRA_API_AUDIENCE: ${ENTRA_API_AUDIENCE}
+      ENTRA_API_SCOPE_NAME: Ventas.ReadWrite
+    ports:
+      - { target: 8081, published: 8081, protocol: tcp, mode: ingress } # ALB interno (VPC Link) -> :8081
+    deploy: *deploy-java
+
+  crud:
+    <<: *java
+    image: ${REGISTRY}/examen/crud-service:${TAG}
+    environment:
+      DB_URL: jdbc:postgresql://${DB_HOST}:5432/ventas
+      DB_USER: ${DB_USER}
+      KAFKA_BOOTSTRAP: ${KAFKA_1},${KAFKA_2}
+    secrets: [db_password]          # /run/secrets/db_password -> spring.datasource.password
+    deploy: *deploy-java            # sin puertos publicados: solo accesible por la overlay
+
+  ms-validador:
+    <<: *java
+    image: ${REGISTRY}/examen/ms-validador:${TAG}
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_1},${KAFKA_2}
+    deploy: *deploy-java
+
+  ms-procesamiento:
+    <<: *java
+    image: ${REGISTRY}/examen/ms-procesamiento:${TAG}
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_1},${KAFKA_2}
+      KAFKA_RF: "2"
+      PROCESSING_GUARANTEE: exactly_once_v2
+      VENTANA_TAMANO: PT1M
+      VENTANA_GRACIA: PT30S
+    deploy: *deploy-java
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    command: ["--kafka.server=${KAFKA_1}", "--kafka.server=${KAFKA_2}"]
+    networks: [examen-backend]
+    deploy:
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 64M } }
+      restart_policy: { condition: any, delay: 10s }
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    configs:
+      - { source: prometheus_yml, target: /etc/prometheus/prometheus.yml }
+    networks: [examen-backend]
+    ports:
+      - { target: 9090, published: 9090, mode: ingress }   # SG no lo expone: acceso por SSM port forwarding
+    deploy:
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 256M } }
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+    secrets: [grafana_admin_password]
+    configs:
+      - { source: grafana_datasource, target: /etc/grafana/provisioning/datasources/prometheus.yml }
+      - { source: grafana_dashboards, target: /etc/grafana/provisioning/dashboards/dashboards.yml }
+      - { source: grafana_dashboard_ventas, target: /var/lib/grafana/dashboards/ventas.json }
+    networks: [examen-backend]
+    ports:
+      - { target: 3000, published: 3000, mode: ingress }   # SG no lo expone: acceso por SSM port forwarding
+    deploy:
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 192M } }
+
+networks:
+  examen-publica:
+    driver: overlay
+  examen-backend:
+    driver: overlay
+    attachable: true
+
+secrets:
+  db_password:
+    external: true
+  grafana_admin_password:
+    external: true
+
+configs:
+  prometheus_yml:
+    file: ./monitoring/prometheus.yml
+  grafana_datasource:
+    file: ./monitoring/grafana-datasource.yml
+  grafana_dashboards:
+    file: ./monitoring/grafana-dashboards.yml
+  grafana_dashboard_ventas:
+    file: ./monitoring/dashboard-ventas.json

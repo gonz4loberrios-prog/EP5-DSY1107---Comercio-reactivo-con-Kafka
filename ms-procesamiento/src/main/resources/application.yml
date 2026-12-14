@@ -1,0 +1,31 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: ms-procesamiento
+ventas:
+  topics:
+    validadas: ventas-validadas
+    procesadas: ventas-procesadas
+    rechazadas: ventas-rechazadas
+    agregadas: ventas-agregadas
+  ventana:
+    tamano: ${VENTANA_TAMANO:PT1M}
+    gracia: ${VENTANA_GRACIA:PT30S}
+  dedup:
+    retencion: PT24H
+  streams:
+    replication-factor: ${KAFKA_RF:2}
+    processing-guarantee: ${PROCESSING_GUARANTEE:exactly_once_v2}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ms-procesamiento
+logging:
+  structured:
+    format:
+      console: ecs

@@ -1,0 +1,91 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log /dev/console) 2>&1
+
+REGION="${aws_region}"
+PARAM_ROOT="${ssm_parameter_prefix}"
+JOIN_RETRY_DELAY=0
+ASG_NAME="${asg_name}"
+LAUNCH_HOOK="${launch_hook_name}"
+
+dnf install -y docker
+systemctl enable --now docker
+systemctl enable --now amazon-ssm-agent || true
+
+IMDS_TOKEN="$(curl --fail --silent --show-error -X PUT \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
+  http://169.254.169.254/latest/api/token)"
+INSTANCE_ID="$(curl --fail --silent --show-error \
+  -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+  http://169.254.169.254/latest/meta-data/instance-id)"
+hostnamectl set-hostname "$INSTANCE_ID"
+
+# Completa el lifecycle hook de lanzamiento: CONTINUE solo cuando el nodo está activo en el Swarm.
+completar_hook() {
+  aws autoscaling complete-lifecycle-action \
+    --region "$REGION" \
+    --auto-scaling-group-name "$ASG_NAME" \
+    --lifecycle-hook-name "$LAUNCH_HOOK" \
+    --instance-id "$INSTANCE_ID" \
+    --lifecycle-action-result "$1" \
+    || echo "No se pudo completar el lifecycle hook ($1); el ASG aplicará el default_result al expirar." >&2
+}
+
+# A timed-out swarm join may continue asynchronously. Poll local state before
+# retrying so the script does not repeatedly issue join against a pending node.
+for attempt in $(seq 1 120); do
+  SWARM_STATE="$(docker info --format '{{.Swarm.LocalNodeState}}' 2>/dev/null || true)"
+  if [ "$SWARM_STATE" = "active" ]; then
+    echo "Worker $INSTANCE_ID is active in the Swarm."
+    completar_hook CONTINUE
+    exit 0
+  fi
+  if [ "$SWARM_STATE" = "pending" ]; then
+    sleep 10
+    continue
+  fi
+
+  if [ "$JOIN_RETRY_DELAY" -gt 0 ]; then
+    JOIN_RETRY_DELAY=$((JOIN_RETRY_DELAY - 1))
+    sleep 10
+    continue
+  fi
+
+  if [ "$SWARM_STATE" = "error" ]; then
+    echo "Swarm join is in error state; resetting local membership before retry." >&2
+    docker swarm leave --force || true
+  fi
+
+  if ! MANAGER_IP="$(aws ssm get-parameter \
+    --region "$REGION" \
+    --name "$PARAM_ROOT/manager-private-ip" \
+    --query 'Parameter.Value' --output text)"; then
+    echo "Manager address is not available from SSM yet; retrying." >&2
+    sleep 10
+    continue
+  fi
+
+  if ! WORKER_TOKEN="$(aws ssm get-parameter \
+    --region "$REGION" \
+    --name "$PARAM_ROOT/worker-token" \
+    --with-decryption \
+    --query 'Parameter.Value' --output text)"; then
+    echo "Worker token is not available or cannot be decrypted from SSM yet; retrying." >&2
+    sleep 10
+    continue
+  fi
+
+  if docker swarm join --token "$WORKER_TOKEN" "$MANAGER_IP:2377"; then
+    echo "Worker $INSTANCE_ID joined manager $MANAGER_IP."
+    unset WORKER_TOKEN
+    continue   # el siguiente ciclo verifica que el estado local sea active y completa el hook
+  fi
+
+  echo "Swarm join did not complete; waiting before checking local state again." >&2
+  JOIN_RETRY_DELAY=6
+  sleep 10
+done
+
+echo "Worker $INSTANCE_ID did not become active in the Swarm within 20 minutes." >&2
+completar_hook ABANDON
+exit 1

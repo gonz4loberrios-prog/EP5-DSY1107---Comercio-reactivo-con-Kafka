@@ -1,0 +1,73 @@
+# Entorno LOCAL para probar todo en tu PC antes de AWS (1 broker, sin Entra ID):
+#   docker compose -f docker-compose.local.yml up --build
+#   Frontend http://localhost:8080 · BFF http://localhost:8081 · Kafka UI http://localhost:8090
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    environment: { ZOOKEEPER_CLIENT_PORT: 2181 }
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on: [zookeeper]
+    ports: ["9092:9092"]
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+    healthcheck:
+      test: ["CMD", "kafka-topics", "--bootstrap-server", "localhost:29092", "--list"]
+      interval: 10s
+      retries: 20
+  topics:
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on: { kafka: { condition: service_healthy } }
+    volumes: ["./scripts:/s:ro"]
+    command: ["bash", "/s/crear-topics.sh", "kafka:29092", "1"]
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.7.2
+    ports: ["8090:8080"]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+  postgres:
+    image: postgres:16-alpine
+    environment: { POSTGRES_DB: ventas, POSTGRES_USER: ventas, POSTGRES_PASSWORD: ventas }
+    ports: ["5432:5432"]
+  crud:
+    build: ./crud-service
+    depends_on:
+      postgres: { condition: service_started }
+      topics: { condition: service_completed_successfully }
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/ventas
+      DB_USER: ventas
+      DB_PASSWORD: ventas
+      KAFKA_BOOTSTRAP: kafka:29092
+  ms-validador:
+    build: ./ms-validador
+    depends_on: { topics: { condition: service_completed_successfully } }
+    environment: { KAFKA_BOOTSTRAP: "kafka:29092" }
+  ms-procesamiento:
+    build: ./ms-procesamiento
+    depends_on: { topics: { condition: service_completed_successfully } }
+    environment: { KAFKA_BOOTSTRAP: "kafka:29092", KAFKA_RF: "1" }
+  bff:
+    build: ./bff
+    depends_on: [crud]
+    ports: ["8081:8081"]
+    environment:
+      CRUD_URL: http://crud:8080
+      JWT_HABILITADO: "false"
+      CORS_LOCAL: http://localhost:8080
+  frontend:
+    build: ./frontend
+    ports: ["8080:80"]
+    environment:
+      AUTH_ENABLED: "false"
+      API_BASE_URL: http://localhost:8081

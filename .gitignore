@@ -1,0 +1,11 @@
+target/
+*.class
+.idea/
+.vscode/
+*.iml
+infra/.terraform/
+infra/*.tfstate*
+infra/tfplan
+infra/terraform.tfvars
+infra/.terraform.lock.hcl
+.env

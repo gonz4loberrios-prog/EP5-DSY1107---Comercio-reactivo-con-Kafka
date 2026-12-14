@@ -1,0 +1,52 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: crud-service
+  config:
+    # Docker secrets de Swarm (/run/secrets/db_password) se leen como propiedad "db_password"
+    import: "optional:configtree:/run/secrets/"
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/ventas}
+    username: ${DB_USER:ventas}
+    password: ${db_password:${DB_PASSWORD:ventas}}
+    hikari:
+      maximum-pool-size: 5
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+ventas:
+  topics:
+    raw: ventas-raw
+    procesadas: ventas-procesadas
+    rechazadas: ventas-rechazadas
+    agregadas: ventas-agregadas
+  outbox:
+    poll-ms: 1000
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: crud-service
+logging:
+  structured:
+    format:
+      console: ecs

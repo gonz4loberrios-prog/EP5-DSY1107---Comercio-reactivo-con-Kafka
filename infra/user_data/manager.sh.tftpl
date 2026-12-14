@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log /dev/console) 2>&1
+
+REGION="${aws_region}"
+PARAM_ROOT="${ssm_parameter_prefix}"
+
+dnf install -y docker git
+systemctl enable --now docker
+systemctl enable --now amazon-ssm-agent || true
+
+IMDS_TOKEN="$(curl --fail --silent --show-error -X PUT \
+  -H 'X-aws-ec2-metadata-token-ttl-seconds: 21600' \
+  http://169.254.169.254/latest/api/token)"
+MANAGER_IP="$(curl --fail --silent --show-error \
+  -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" \
+  http://169.254.169.254/latest/meta-data/local-ipv4)"
+
+docker swarm init --advertise-addr "$MANAGER_IP"
+WORKER_TOKEN="$(docker swarm join-token -q worker)"
+
+aws ssm put-parameter \
+  --region "$REGION" \
+  --name "$PARAM_ROOT/manager-private-ip" \
+  --type String \
+  --value "$MANAGER_IP" \
+  --overwrite
+
+aws ssm put-parameter \
+  --region "$REGION" \
+  --name "$PARAM_ROOT/worker-token" \
+  --type SecureString \
+  --value "$WORKER_TOKEN" \
+  --overwrite
+
+# Keep the manager out of the workload pool. The desired service can exist
+# before workers join; its task stays Pending until a worker becomes Ready.
+docker node update --availability drain "$(docker info --format '{{.Swarm.NodeID}}')"
+docker service create \
+  --name frontend \
+  --replicas 1 \
+  --constraint 'node.role==worker' \
+  --publish published=8080,target=80,mode=ingress \
+  --detach=true \
+  nginx:alpine

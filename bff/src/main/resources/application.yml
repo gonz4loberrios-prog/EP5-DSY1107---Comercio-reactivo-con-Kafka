@@ -1,0 +1,28 @@
+server:
+  port: 8081
+spring:
+  application:
+    name: bff
+crud:
+  url: ${CRUD_URL:http://crud:8080}
+seguridad:
+  jwt:
+    habilitada: ${JWT_HABILITADO:true}
+  cors-local: ${CORS_LOCAL:http://localhost:8080}
+entra:
+  tenant-id: ${ENTRA_TENANT_ID:}
+  # Client ID (GUID) de la app registrada "ventas-api" (aud del access token v2)
+  audience: ${ENTRA_API_AUDIENCE:}
+  scope: ${ENTRA_API_SCOPE_NAME:Ventas.ReadWrite}
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: bff
+logging:
+  structured:
+    format:
+      console: ecs

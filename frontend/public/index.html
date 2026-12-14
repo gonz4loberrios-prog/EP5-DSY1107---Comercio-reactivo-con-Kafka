@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Comercio reactivo · DSY1107</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@azure/msal-browser@2.39.0/lib/msal-browser.min.js"></script>
+</head>
+<body>
+<header>
+  <h1>Comercio reactivo</h1>
+  <nav>
+    <button data-vista="carrito" class="tab activa">Carrito</button>
+    <button data-vista="solicitudes" class="tab">Mis solicitudes</button>
+    <button data-vista="panel" class="tab">Panel ventas procesadas</button>
+    <button data-vista="identidad" class="tab">Identidad / token</button>
+  </nav>
+  <div id="sesion"><span id="usuario">Sin sesión</span>
+    <button id="btn-login">Iniciar sesión</button><button id="btn-logout" hidden>Salir</button></div>
+</header>
+
+<main>
+  <section id="vista-carrito" class="vista">
+    <h2>Catálogo</h2>
+    <label>Tienda <input id="tienda" size="8"></label>
+    <table id="catalogo"><thead><tr><th>Producto</th><th>Precio</th><th>Cantidad</th></tr></thead><tbody></tbody></table>
+    <p>Total estimado (sin descuento): <strong id="estimado">$0</strong></p>
+    <button id="btn-comprar" class="primario">Confirmar compra</button>
+    <details class="demo">
+      <summary>Casos de prueba para la defensa</summary>
+      <button id="btn-invalida">Venta inválida (cantidad 0)</button>
+      <button id="btn-desconocido">Producto desconocido</button>
+      <button id="btn-tardia-gracia">Venta tardía (eventTime −20 s)</button>
+      <button id="btn-tardia">Venta tardía fuera de gracia (−10 min)</button>
+      <button id="btn-limite">Venta sobre el límite de negocio</button>
+    </details>
+    <pre id="resultado-compra"></pre>
+  </section>
+
+  <section id="vista-solicitudes" class="vista" hidden>
+    <h2>Mis solicitudes (todos los estados)</h2>
+    <p class="nota">Esta vista muestra PENDING / REJECTED. El panel de ventas procesadas NO las incluye.</p>
+    <table id="solicitudes"><thead><tr><th>Creada</th><th>Venta</th><th>Estado</th><th>Total</th><th>Motivo</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="vista-panel" class="vista" hidden>
+    <h2>Ventas procesadas</h2>
+    <p>Cantidad: <strong id="p-cantidad">0</strong> · Monto: <strong id="p-monto">$0</strong></p>
+    <table id="panel"><thead><tr><th>Procesada</th><th>Venta</th><th>Tienda</th><th>Subtotal</th><th>Descuento</th><th>Total</th></tr></thead><tbody></tbody></table>
+    <h3>Agregados por ventana (eventTime, 1 min + 30 s de gracia)</h3>
+    <table id="agregados"><thead><tr><th>Tienda</th><th>Ventana</th><th>Ventas</th><th>Monto</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="vista-identidad" class="vista" hidden>
+    <h2>Identidad y autorización</h2>
+    <button id="btn-me">GET /api/me con access token</button>
+    <button id="btn-sin-token">Llamar API SIN token</button>
+    <button id="btn-token-malo">Llamar API con token alterado</button>
+    <button id="btn-id-token">Llamar API con el ID token (debe fallar)</button>
+    <pre id="identidad"></pre>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
