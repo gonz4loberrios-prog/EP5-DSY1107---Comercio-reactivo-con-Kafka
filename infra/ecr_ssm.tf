@@ -30,6 +30,7 @@ locals {
     "entra-api-scope"     = "api://${var.entra_api_client_id}/${var.entra_api_scope_name}"
     "api-url"             = aws_apigatewayv2_api.ventas.api_endpoint
     "frontend-url"        = local.frontend_origin
+    "auth-enabled"        = var.enable_entra_auth ? "true" : "false"
   }
 }
 

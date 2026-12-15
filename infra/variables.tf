@@ -71,19 +71,28 @@ variable "db_instance_class" {
   default     = "db.t3.micro"
 }
 
+variable "enable_entra_auth" {
+  description = "true: API Gateway exige access token de Entra ID (JWT authorizer). false: rutas sin autorizador."
+  type        = bool
+  default     = true
+}
+
 variable "entra_tenant_id" {
   description = "Directory (tenant) ID de Microsoft Entra ID."
   type        = string
+  default     = "sin-entra"
 }
 
 variable "entra_api_client_id" {
   description = "Application (client) ID de la app registrada 'ventas-api' (audience del access token v2)."
   type        = string
+  default     = "sin-entra"
 }
 
 variable "entra_spa_client_id" {
   description = "Application (client) ID de la app registrada 'ventas-spa' (frontend, plataforma SPA)."
   type        = string
+  default     = "sin-entra"
 }
 
 variable "entra_api_scope_name" {

@@ -9,3 +9,10 @@ infra/tfplan
 infra/terraform.tfvars
 infra/.terraform.lock.hcl
 .env
+infra-lab/.terraform/
+infra-lab/*.tfstate*
+infra-lab/terraform.tfvars
+infra-lab/.terraform.lock.hcl
+
+infra/*.txt
+*credentials*

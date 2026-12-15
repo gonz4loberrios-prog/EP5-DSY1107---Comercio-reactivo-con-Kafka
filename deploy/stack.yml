@@ -28,7 +28,7 @@ services:
       ENTRA_SPA_CLIENT_ID: ${ENTRA_SPA_CLIENT_ID}
       ENTRA_API_SCOPE: ${ENTRA_API_SCOPE}
       API_BASE_URL: ${API_BASE_URL}
-      AUTH_ENABLED: "true"
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
       TIENDA_ID: T-01
     ports:
       - { target: 80, published: 8080, protocol: tcp, mode: ingress }   # ALB público -> :8080
@@ -44,7 +44,7 @@ services:
     image: ${REGISTRY}/examen/bff:${TAG}
     environment:
       CRUD_URL: http://crud:8080
-      JWT_HABILITADO: "true"
+      JWT_HABILITADO: ${AUTH_ENABLED:-true}
       ENTRA_TENANT_ID: ${ENTRA_TENANT_ID}
       ENTRA_API_AUDIENCE: ${ENTRA_API_AUDIENCE}
       ENTRA_API_SCOPE_NAME: Ventas.ReadWrite

@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log /dev/console) 2>&1
+hostnamectl set-hostname ${nombre}
+dnf install -y docker git
+systemctl enable --now docker
+systemctl enable --now amazon-ssm-agent || true
+# El Swarm se forma a mano siguiendo la guía del curso (init en el manager, join en el worker) vía SSM.

@@ -104,6 +104,7 @@ resource "aws_apigatewayv2_api" "ventas" {
 }
 
 resource "aws_apigatewayv2_authorizer" "entra" {
+  count = var.enable_entra_auth ? 1 : 0
   api_id           = aws_apigatewayv2_api.ventas.id
   name             = "entra-id-jwt"
   authorizer_type  = "JWT"
@@ -134,9 +135,9 @@ resource "aws_apigatewayv2_route" "api" {
   api_id               = aws_apigatewayv2_api.ventas.id
   route_key            = "ANY /api/{proxy+}"
   target               = "integrations/${aws_apigatewayv2_integration.bff.id}"
-  authorization_type   = "JWT"
-  authorizer_id        = aws_apigatewayv2_authorizer.entra.id
-  authorization_scopes = [var.entra_api_scope_name]
+  authorization_type   = var.enable_entra_auth ? "JWT" : "NONE"
+  authorizer_id        = var.enable_entra_auth ? aws_apigatewayv2_authorizer.entra[0].id : null
+  authorization_scopes = var.enable_entra_auth ? [var.entra_api_scope_name] : null
 }
 
 resource "aws_cloudwatch_log_group" "api" {

@@ -16,6 +16,7 @@ export DB_HOST=$(get db-host) DB_USER=$(get db-user)
 export ENTRA_TENANT_ID=$(get entra-tenant-id) ENTRA_SPA_CLIENT_ID=$(get entra-spa-client-id)
 export ENTRA_API_AUDIENCE=$(get entra-api-audience) ENTRA_API_SCOPE=$(get entra-api-scope)
 export API_BASE_URL=$(get api-url)
+export AUTH_ENABLED=$(get auth-enabled)
 
 echo "== Login ECR ($REGISTRY)"
 aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "${REGISTRY%%/*}"

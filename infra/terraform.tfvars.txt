@@ -1,0 +1,16 @@
+aws_profile                = "default"
+aws_region                 = "us-east-1"
+project_tag                = "examen-ventas"
+vpc_cidr                   = "10.10.0.0/22"
+instance_profile_name      = "LabInstanceProfile"
+instance_type              = "t3.medium"
+manager_instance_type      = "t3.small"
+kafka_instance_type        = "t3.small"
+db_instance_class          = "db.t3.micro"
+worker_min_size            = 1
+worker_desired_capacity    = 1
+worker_max_size            = 2
+enable_cpu_target_tracking = true
+enable_cloudfront          = true
+enable_entra_auth          = false
+launch_hook_default_result = "CONTINUE"

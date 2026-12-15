@@ -1,0 +1,142 @@
+# Stack para el lab de AWS Academy restringido (solo EC2): sin ECR (registry local del Swarm),
+# sin RDS (PostgreSQL como servicio fijado al manager con volumen), sin ALB/API Gateway (túnel SSM).
+# Se despliega con: sudo ./scripts/lab/desplegar-lab.sh <ip-kafka-1> <ip-kafka-2>
+version: "3.8"
+
+x-java: &java
+  networks: [examen-backend]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+x-deploy-java: &deploy-java
+  replicas: 1
+  placement:
+    constraints: ["node.role == worker"]
+  resources:
+    limits: { memory: 512M }
+    reservations: { memory: 256M }
+  restart_policy: { condition: on-failure, delay: 5s }
+  update_config: { order: start-first, failure_action: rollback }
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ventas
+      POSTGRES_USER: ventas
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [examen-backend]
+    deploy:
+      replicas: 1
+      placement: { constraints: ["node.role == manager"] }   # volumen en nodo FIJO (no en un worker desechable)
+      resources: { limits: { memory: 384M } }
+
+  frontend:
+    image: ${REGISTRY}/examen/frontend:${TAG}
+    environment:
+      AUTH_ENABLED: "false"
+      API_BASE_URL: http://localhost:8081
+      TIENDA_ID: T-01
+    ports:
+      - { target: 80, published: 8080, mode: ingress }
+    networks: [examen-publica]
+    deploy:
+      replicas: 1
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 64M } }
+
+  bff:
+    <<: *java
+    image: ${REGISTRY}/examen/bff:${TAG}
+    environment:
+      CRUD_URL: http://crud:8080
+      JWT_HABILITADO: "false"
+      CORS_LOCAL: http://localhost:8080
+    ports:
+      - { target: 8081, published: 8081, mode: ingress }
+    deploy: *deploy-java
+
+  crud:
+    <<: *java
+    image: ${REGISTRY}/examen/crud-service:${TAG}
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/ventas
+      DB_USER: ventas
+      KAFKA_BOOTSTRAP: ${KAFKA_1},${KAFKA_2}
+    secrets: [db_password]
+    deploy: *deploy-java
+
+  ms-validador:
+    <<: *java
+    image: ${REGISTRY}/examen/ms-validador:${TAG}
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_1},${KAFKA_2}
+    deploy: *deploy-java
+
+  ms-procesamiento:
+    <<: *java
+    image: ${REGISTRY}/examen/ms-procesamiento:${TAG}
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_1},${KAFKA_2}
+      KAFKA_RF: "2"
+      PROCESSING_GUARANTEE: exactly_once_v2
+    deploy:
+      replicas: 1
+      # sin restricción de rol: al escalar a 3 réplicas se reparten entre manager y worker
+      resources:
+        limits: { memory: 512M }
+        reservations: { memory: 256M }
+      restart_policy: { condition: on-failure, delay: 5s }
+
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.8.0
+    command: ["--kafka.server=${KAFKA_1}", "--kafka.server=${KAFKA_2}"]
+    networks: [examen-backend]
+    deploy:
+      resources: { limits: { memory: 64M } }
+      restart_policy: { condition: any, delay: 10s }
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    configs:
+      - { source: prometheus_yml, target: /etc/prometheus/prometheus.yml }
+    networks: [examen-backend]
+    deploy:
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 256M } }
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+    secrets: [grafana_admin_password]
+    configs:
+      - { source: grafana_datasource, target: /etc/grafana/provisioning/datasources/prometheus.yml }
+      - { source: grafana_dashboards, target: /etc/grafana/provisioning/dashboards/dashboards.yml }
+      - { source: grafana_dashboard_ventas, target: /var/lib/grafana/dashboards/ventas.json }
+    networks: [examen-backend]
+    ports:
+      - { target: 3000, published: 3000, mode: ingress }
+    deploy:
+      placement: { constraints: ["node.role == worker"] }
+      resources: { limits: { memory: 192M } }
+
+networks:
+  examen-publica: { driver: overlay }
+  examen-backend: { driver: overlay, attachable: true }
+
+volumes:
+  pgdata:
+
+secrets:
+  db_password: { external: true }
+  grafana_admin_password: { external: true }
+
+configs:
+  prometheus_yml: { file: ./monitoring/prometheus.yml }
+  grafana_datasource: { file: ./monitoring/grafana-datasource.yml }
+  grafana_dashboards: { file: ./monitoring/grafana-dashboards.yml }
+  grafana_dashboard_ventas: { file: ./monitoring/dashboard-ventas.json }
